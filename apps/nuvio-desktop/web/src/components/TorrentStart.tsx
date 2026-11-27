@@ -7,31 +7,32 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import { listen } from "../tauri";
 import type { P2pStatus, StreamEntry, TorrentPrepared } from "../types";
+import { t } from "../i18n";
 
 export const P2P_CONSENT_TEXT = [
-  "Esta stream utiliza tecnologia ponto a ponto (P2P). Ao ativar o P2P, você reconhece e concorda que:",
-  "• Seu endereço IP ficará visível para outros peers na rede",
-  "• Você é o único responsável pelo conteúdo que acessa",
-  "• Você confirma que tem o direito legal de transmitir este conteúdo em sua jurisdição",
-  "• O Nuvio não hospeda, distribui nem controla qualquer conteúdo P2P",
-  "• O Nuvio não assume responsabilidade por quaisquer consequências legais resultantes do uso de streaming P2P",
-  "Você utiliza este recurso inteiramente por sua conta e risco. O P2P pode ser desativado a qualquer momento nas Configurações.",
+  t("Esta stream utiliza tecnologia ponto a ponto (P2P). Ao ativar o P2P, você reconhece e concorda que:"),
+  t("• Seu endereço IP ficará visível para outros peers na rede"),
+  t("• Você é o único responsável pelo conteúdo que acessa"),
+  t("• Você confirma que tem o direito legal de transmitir este conteúdo em sua jurisdição"),
+  t("• O Lumora não hospeda, distribui nem controla qualquer conteúdo P2P"),
+  t("• O Lumora não assume responsabilidade por quaisquer consequências legais resultantes do uso de streaming P2P"),
+  t("Você utiliza este recurso inteiramente por sua conta e risco. O P2P pode ser desativado a qualquer momento nas Configurações."),
 ];
 
 const PHASES: Record<string, string> = {
-  engine: "Iniciando o motor P2P…",
-  metadata: "Procurando peers e baixando as informações do torrent…",
-  preparing: "Preparando o arquivo de vídeo…",
+  engine: t("Iniciando o motor P2P…"),
+  metadata: t("Procurando peers e baixando as informações do torrent…"),
+  preparing: t("Preparando o arquivo de vídeo…"),
 };
 
 export function speed(bytes: number): string {
-  if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1).replace(".", ",")} MB/s`;
+  if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)} MB/s`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB/s`;
   return `${bytes} B/s`;
 }
 
 export function megabytes(bytes: number): string {
-  return bytes >= 1_073_741_824 ? `${(bytes / 1_073_741_824).toFixed(2).replace(".", ",")} GB` : `${(bytes / 1_048_576).toFixed(1).replace(".", ",")} MB`;
+  return bytes >= 1_073_741_824 ? `${(bytes / 1_073_741_824).toFixed(2)} GB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
 
 interface Props {
@@ -94,33 +95,33 @@ export function TorrentStart({ stream, onReady, onCancel }: Props) {
       <div className="modal torrent-start">
         {consent ? (
           <>
-            <h2 id="torrent-title">Streaming P2P</h2>
+            <h2 id="torrent-title">{t("Streaming P2P")}</h2>
             <div className="p2p-consent">{P2P_CONSENT_TEXT.map((l, i) => <p key={i}>{l}</p>)}</div>
             <div className="account-actions">
-              <button className="primary" onClick={() => void accept()} data-testid="p2p-accept">Ativar P2P</button>
-              <button className="ghost" onClick={onCancel}>Cancelar</button>
+              <button className="primary" onClick={() => void accept()} data-testid="p2p-accept">{t("Ativar P2P")}</button>
+              <button className="ghost" onClick={onCancel}>{t("Cancelar")}</button>
             </div>
           </>
         ) : (
           <>
-            <h2 id="torrent-title">{stream.name || "Torrent"}</h2>
+            <h2 id="torrent-title">{stream.name || t("Torrent")}</h2>
             {error ? (
-              <div className="row-error" data-testid="torrent-error">Não foi possível iniciar o torrent: {error}</div>
+              <div className="row-error" data-testid="torrent-error">{t("Não foi possível iniciar o torrent:")} {error}</div>
             ) : (
               <>
                 <div className="torrent-phase" data-testid="torrent-phase">
-                  <span className="spinner" aria-hidden /> {PHASES[status?.phase || "engine"] ?? "Conectando…"}
+                  <span className="spinner" aria-hidden /> {PHASES[status?.phase || "engine"] ?? t("Conectando…")}
                 </div>
                 <dl className="facts account-facts">
-                  <div className="fact"><dt>Peers</dt><dd>{status?.peers ?? 0} ({status?.seeds ?? 0} seeds)</dd></div>
-                  <div className="fact"><dt>Velocidade</dt><dd>{speed(status?.downloadSpeed ?? 0)}</dd></div>
+                  <div className="fact"><dt>{t("Peers")}</dt><dd>{status?.peers ?? 0} ({status?.seeds ?? 0} seeds)</dd></div>
+                  <div className="fact"><dt>{t("Velocidade")}</dt><dd>{speed(status?.downloadSpeed ?? 0)}</dd></div>
                 </dl>
-                <p className="muted small">A reprodução começa assim que o início do arquivo estiver disponível; o restante é baixado enquanto você assiste.</p>
+                <p className="muted small">{t("A reprodução começa assim que o início do arquivo estiver disponível; o restante é baixado enquanto você assiste.")}</p>
               </>
             )}
             <div className="account-actions">
-              {error && <button className="primary" onClick={() => setAttempt((a) => a + 1)}>Tentar novamente</button>}
-              <button className="ghost" onClick={cancel} data-testid="torrent-cancel">Cancelar</button>
+              {error && <button className="primary" onClick={() => setAttempt((a) => a + 1)}>{t("Tentar novamente")}</button>}
+              <button className="ghost" onClick={cancel} data-testid="torrent-cancel">{t("Cancelar")}</button>
             </div>
           </>
         )}

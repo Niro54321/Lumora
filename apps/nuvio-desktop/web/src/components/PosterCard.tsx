@@ -1,6 +1,7 @@
 import { memo } from "react";
 import type { MetaPreview } from "../types";
 import { FavoriteButton } from "./FavoriteButton";
+import { t } from "../i18n";
 
 interface Props {
   item: MetaPreview;
@@ -10,10 +11,10 @@ interface Props {
 }
 
 export function typeLabel(contentType: string): string {
-  const t = contentType.toLowerCase();
-  if (t === "movie") return "Filme";
-  if (t === "series" || t === "tv" || t === "show") return "Série";
-  if (t === "anime") return "Anime";
+  const kind = contentType.toLowerCase();
+  if (kind === "movie") return t("Filme");
+  if (kind === "series" || kind === "tv" || kind === "show") return t("Série");
+  if (kind === "anime") return t("Anime");
   return contentType;
 }
 

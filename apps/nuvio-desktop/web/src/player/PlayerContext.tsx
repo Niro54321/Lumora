@@ -5,7 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText } from "../api";
 import { listen } from "../tauri";
-import type { PlayerInfo, PlayerSnapshot } from "../types";
+import type { MetaVideo, PlayerInfo, PlayerSnapshot } from "../types";
 
 /** `embedded`: video inside a screen area (Live TV preview). `full`: the whole window. */
 export type PlayerView = "embedded" | "full";
@@ -18,6 +18,21 @@ export interface PlayerSession {
   view: PlayerView;
   /** View to return to when leaving `full` (Live TV fullscreen → preview); `null` closes. */
   returnTo: PlayerView | null;
+  /** Resolution the source claims (from its name), checked against the decoded picture. */
+  expected?: number;
+  /** Lumora: what plays (subtitle add-ons are asked with it) and the age rating shown on top. */
+  media?: { contentType: string; videoId: string; ageRating?: string | null };
+  /** Lumora: the series' episodes, for the episodes panel and "next episode". */
+  episodes?: EpisodeContext;
+  /** Lumora: the other sources of the same title, for "try the next source" when this one stalls. */
+  fallback?: { remaining: number; next(atSeconds: number, cancel: { cancelled: boolean }, phase: (text: string) => void): Promise<void> };
+}
+
+export interface EpisodeContext {
+  videos: MetaVideo[];
+  currentId: string;
+  /** Finds the best source of `video` and plays it in this player; `cancel.cancelled` stops it. */
+  play(video: MetaVideo, cancel: { cancelled: boolean }, phase: (text: string) => void): Promise<void>;
 }
 
 interface PlayerApi {

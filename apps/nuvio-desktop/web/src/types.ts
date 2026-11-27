@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 // Contracts of the Rust commands (apps/nuvio-desktop/src/api.rs, main.rs). Display data only:
 // stream URLs, addon URLs and tokens never reach the UI.
 
@@ -97,8 +98,8 @@ export interface MetaRef { contentType: string; id: string; name: string; resume
 export function metaRef(item: Pick<MetaPreview, "contentType" | "id" | "name">): MetaRef | string {
   const contentType = typeof item.contentType === "string" ? item.contentType.trim() : "";
   const id = typeof item.id === "string" ? item.id.trim() : "";
-  if (!id) return "o addon não informou o identificador deste título";
-  if (!contentType) return "o addon não informou o tipo deste título (filme/série)";
+  if (!id) return t("o addon não informou o identificador deste título");
+  if (!contentType) return t("o addon não informou o tipo deste título (filme/série)");
   return { contentType, id, name: item.name };
 }
 export interface Details { meta: MetaDetails; seasons: number[]; addonName: string; trailer: MetaTrailer | null }
@@ -107,6 +108,7 @@ export type StreamKind = "direct" | "torrent" | "debrid" | "external" | "youTube
 export interface StreamEntry {
   key: string; name: string | null; description: string | null; kind: StreamKind;
   headerNames: string[]; notWebReady: boolean;
+  title?: string | null; filename?: string | null; videoSize?: number | null;
 }
 export interface StreamGroup { addonName: string; streams: StreamEntry[]; error: string | null }
 
@@ -127,6 +129,7 @@ export interface PlayerSnapshot {
   videoCodec: string | null; width: number; height: number; fps: number; droppedFrames: number;
   decoderDroppedFrames: number; aid: string | null; sid: string | null; tracks: Track[];
   pictureInPicture: boolean; error: string | null;
+  chapters?: { title: string; time: number }[]; videoBitrate?: number; gamma?: string | null; primaries?: string | null; audioCodec?: string | null; audioChannels?: number;
 }
 export type ResizeMode = "fit" | "fill" | "zoom" | "stretch";
 export type PlayerCommand =
@@ -140,7 +143,25 @@ export type PlayerCommand =
   | { type: "setSubtitleTrack"; id: string }
   | { type: "setSubtitleDelay"; ms: number }
   | { type: "setAudioDelay"; ms: number }
-  | { type: "setResizeMode"; mode: ResizeMode };
+  | { type: "setResizeMode"; mode: ResizeMode }
+  | { type: "setSubtitleVisible"; visible: boolean }
+  | { type: "setCensor"; on: boolean }
+  | { type: "applySubtitleStyle"; style: SubtitleStyleCommand };
+/** Live subtitle style for the player (mpv), as nuvio-player's `SubtitleStyle`. */
+export interface SubtitleStyleCommand {
+  textColor: string; backgroundColor: string; outlineColor: string; outlineEnabled: boolean; outlineWidth: number;
+  bold: boolean; fontSizeSp: number; bottomOffset: number; stripSdh: boolean;
+}
+export interface AddonSubtitle { key: string; addonName: string; lang: string; label: string | null }
+export interface AiRun {
+  active: boolean; mode: string; state: string; done: number; total: number; coveredUntil: number;
+  target: string; provider: string; message: string | null; phase?: string;
+}
+export interface AiStatus {
+  hasClaude: boolean; hasOpenai: boolean; hasGemini: boolean; translator: string; listener: string;
+  claudeModel: string; openaiModel: string; openaiSttModel: string; geminiModel: string; autoFallback: boolean;
+  translateWith: string; listenWith: string; run: AiRun;
+}
 export interface PlayerInfo { session: number; libmpvApi: string }
 export interface CssRect { x: number; y: number; width: number; height: number }
 

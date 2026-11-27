@@ -18,13 +18,15 @@ mod p2p;
 mod selftest;
 mod services;
 mod streams;
+mod subtitles;
+mod ai;
 mod trailer;
 mod updater;
 mod uitest;
 
 use nuvio_core::client::AddonClient;
 use nuvio_player::mpv::MpvApi;
-use nuvio_player::{LoadRequest, Player, PlayerCommand, PlayerSnapshot, VideoConfig};
+use nuvio_player::{LoadRequest, Player, PlayerCommand, PlayerSnapshot, Thumbnailer, VideoConfig};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -55,12 +57,33 @@ pub struct AppState {
     pub p2p_prepared: Mutex<Option<(String, nuvio_p2p::PreparedStream)>>,
     /// Player session that plays the P2P stream (its close ends the P2P session).
     pub p2p_session: AtomicU64,
+    /// Lumora: counts torrent starts and serializes start/stop, so a late stop of the previous
+    /// episode never cancels the next one.
+    pub p2p_starts: Arc<AtomicU64>,
+    pub p2p_switch: Arc<Mutex<()>>,
     /// YouTube trailers (resolved on click only).
     pub youtube: nuvio_core::youtube::Extractor,
     /// Update found by the last check (official Tauri updater).
     pub updates: updater::UpdateState,
     /// Program guides of the live channels opened (memory only, bounded).
     pub epg: services::epg::EpgStore,
+    /// Lumora seek previews: source of the current session and its preview core (lazy).
+    pub thumbs: Mutex<Option<ThumbSource>>,
+    /// Lumora: subtitle add-on results (URLs stay here) and the playing stream's file hints.
+    pub subtitles: subtitles::SubtitleCache,
+    pub current_hints: Mutex<subtitles::VideoHints>,
+    /// Lumora: AI live subtitles of the current session.
+    pub ai: ai::AiState,
+}
+
+pub struct ThumbSource {
+    session: u64,
+    url: String,
+    headers: Vec<(String, String)>,
+    core: Option<Arc<Thumbnailer>>,
+    /// Second core (640 px) for background work: content checks and preview prefetch, so the
+    /// hover preview never waits behind it.
+    bg: Option<Arc<Thumbnailer>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +139,7 @@ impl AppState {
             emitter.state::<AppState>().progress.observe(snapshot);
             let _ = emitter.emit("player-state", snapshot);
         });
+        *self.thumbs.lock().expect("thumbs lock") = Some(ThumbSource { session, url: url.clone(), headers: headers.clone(), core: None, bg: None });
         let load = LoadRequest {
             url,
             headers,
@@ -135,6 +159,9 @@ impl AppState {
     pub fn close(&self) {
         // Take it out first so shutdown (which joins threads) runs without holding the lock.
         let player = self.player.lock().expect("player lock").take();
+        // The preview core reads the same stream: it ends with the session.
+        self.thumbs.lock().expect("thumbs lock").take();
+        self.ai.stop();
         // Last position of a tracked title (close, switch to another title, app exit).
         if let Some(player) = &player {
             let snapshot = player.snapshot();
@@ -204,6 +231,11 @@ fn stream_play(
     let settings = state.app_store.profile_settings(profile).map(|s| s.player).unwrap_or_default();
     *state.video.lock().expect("video lock") = services::playback::video_config(&settings);
     let headers = if torrent { Vec::new() } else { stream.playback_request_headers() };
+    *state.current_hints.lock().expect("hints lock") = subtitles::VideoHints {
+        hash: stream.behavior_hints.video_hash.clone(),
+        size: stream.behavior_hints.video_size,
+        filename: stream.behavior_hints.filename.clone(),
+    };
     let info = state.open(&app, url, headers, start_seconds.unwrap_or(0.0))?;
     if torrent {
         state.p2p_session.store(info.session, Ordering::SeqCst);
@@ -286,6 +318,70 @@ fn player_snapshot(state: tauri::State<'_, AppState>) -> Result<PlayerSnapshot, 
     state.with_player(|p| Ok(p.snapshot()))
 }
 
+/// Seek-bar preview of the current session at `seconds`: 8 bytes (width, height as u32 LE) then
+/// RGBA pixels. The preview core is created on the first call.
+#[tauri::command]
+async fn player_thumbnail(app: AppHandle, seconds: f64, background: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    let background = background.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let core = {
+            let mut slot = state.thumbs.lock().expect("thumbs lock");
+            let source = slot.as_mut().ok_or_else(|| "no active player".to_string())?;
+            if source.session != state.session.load(Ordering::SeqCst) {
+                return Err("session changed".to_string());
+            }
+            let (url, headers) = (source.url.clone(), source.headers.clone());
+            let slot = if background { &mut source.bg } else { &mut source.core };
+            match slot {
+                Some(core) => core.clone(),
+                None => {
+                    let width = if background { 640 } else { nuvio_player::thumbs::PREVIEW_WIDTH };
+                    let core = Arc::new(Thumbnailer::open_width(state.api()?, &url, &headers, width).map_err(|e| e.to_string())?);
+                    *slot = Some(core.clone());
+                    core
+                }
+            }
+        };
+        let frame = core.frame(seconds).map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(8 + frame.rgba.len());
+        out.extend_from_slice(&frame.width.to_le_bytes());
+        out.extend_from_slice(&frame.height.to_le_bytes());
+        out.extend_from_slice(&frame.rgba);
+        Ok(tauri::ipc::Response::new(out))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Saves the current video frame (full resolution, with subtitles) to Pictures\Lumora.
+#[tauri::command]
+fn player_screenshot(state: tauri::State<'_, AppState>) -> Result<String, String> {
+    let base = std::env::var_os("USERPROFILE").ok_or("no user folder")?;
+    let dir = std::path::PathBuf::from(base).join("Pictures").join("Lumora");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let file = dir.join(format!("Lumora-{stamp}.png"));
+    let path = file.to_string_lossy().into_owned();
+    state.with_player(|p| p.screenshot_to_file(&path).map_err(|e| e.to_string()))?;
+    Ok(path)
+}
+
+/// Subtitles of the playing title from every subtitle add-on (keys, languages, labels).
+#[tauri::command]
+async fn title_subtitles(state: tauri::State<'_, AppState>, content_type: String, id: String) -> Result<Vec<subtitles::SubtitleEntry>, String> {
+    let loaded = state.addons.loaded().await?;
+    let hints = state.current_hints.lock().expect("hints lock").clone();
+    Ok(subtitles::search(&state.addons.client, &state.subtitles, &loaded.manifests, &content_type, &id, &hints).await)
+}
+
+/// Adds one add-on subtitle (by key) to the player and selects it.
+#[tauri::command]
+fn player_add_subtitle(state: tauri::State<'_, AppState>, key: String) -> Result<(), String> {
+    let (url, title, lang) = state.subtitles.get(&key).ok_or("unknown subtitle (search again)")?;
+    state.with_player(|p| p.execute(&PlayerCommand::AddSubtitleTrack { url, title, lang }).map_err(|e| e.to_string()))
+}
+
 #[tauri::command]
 fn player_close(state: tauri::State<'_, AppState>) {
     state.close();
@@ -301,7 +397,7 @@ fn player_video_config(state: tauri::State<'_, AppState>, config: VideoConfig) {
 /// Picture-in-picture on/off. Main thread.
 #[tauri::command]
 fn player_picture_in_picture(app: AppHandle, state: tauri::State<'_, AppState>, enabled: bool, title: Option<String>) -> Result<(), String> {
-    set_picture_in_picture(&app, &state, enabled, title.as_deref().unwrap_or("Nuvio Astra"))
+    set_picture_in_picture(&app, &state, enabled, title.as_deref().unwrap_or("Lumora"))
 }
 
 pub fn set_picture_in_picture(app: &AppHandle, state: &AppState, enabled: bool, title: &str) -> Result<(), String> {
@@ -372,7 +468,7 @@ fn open_app_store() -> nuvio_store::nextgen::AppStore {
     let real = nuvio_store::nextgen::default_app_dir().expect("APPDATA");
     // UI test runs work on a copy of the real data (see `uitest::data_dir`).
     let dir = uitest::data_dir(&real).unwrap_or(real);
-    let store = nuvio_store::nextgen::AppStore::open(dir).expect(r"data directory (%APPDATA%\NuvioNextGen)");
+    let store = nuvio_store::nextgen::AppStore::open(dir).expect(r"data directory (%APPDATA%\Lumora)");
     match services::addons::legacy_store() {
         Ok(legacy) => match nuvio_store::nextgen::migrate_from_legacy(&store, &legacy) {
             Ok(record) => eprintln!(
@@ -423,9 +519,15 @@ fn main() {
                 p2p: Arc::new(nuvio_p2p::P2pService::default()),
                 p2p_prepared: Mutex::new(None),
                 p2p_session: AtomicU64::new(0),
+                p2p_starts: Default::default(),
+                p2p_switch: Default::default(),
                 youtube: nuvio_core::youtube::Extractor::new().expect("HTTP client"),
                 updates: Default::default(),
                 epg: Default::default(),
+                thumbs: Mutex::new(None),
+                subtitles: Default::default(),
+                current_hints: Mutex::new(Default::default()),
+                ai: Default::default(),
             }
         })
         // Official Tauri 2 updater: public key from tauri.conf.json, endpoint set per build.
@@ -438,6 +540,16 @@ fn main() {
             player_video_rect,
             player_snapshot,
             player_close,
+            title_subtitles,
+            player_add_subtitle,
+            ai::ai_status,
+            ai::ai_set_key,
+            ai::ai_clear_key,
+            ai::ai_start,
+            ai::ai_stop,
+            ai::ai_set_config,
+            player_thumbnail,
+            player_screenshot,
             player_video_config,
             player_picture_in_picture,
             window_set_fullscreen,
@@ -451,6 +563,7 @@ fn main() {
             api::livetv_favorites,
             api::livetv_toggle_favorite,
             api::title_streams,
+            api::title_streams_quick,
             api::livetv_resolve,
             api::livetv_epg,
             api::livetv_reload,
@@ -507,7 +620,7 @@ fn main() {
         ])
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Nuvio Astra")
+                .title("Lumora")
                 .inner_size(1280.0, 760.0)
                 .min_inner_size(800.0, 480.0)
                 // Normal use: created hidden and shown maximized by `window_ready` once the interface
@@ -570,5 +683,5 @@ fn main() {
             _ => {}
         })
         .run(tauri::generate_context!())
-        .expect("error while running Nuvio Astra");
+        .expect("error while running Lumora");
 }

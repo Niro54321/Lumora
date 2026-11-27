@@ -12,8 +12,8 @@ use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const CONTAINER_CLASS: PCWSTR = w!("NuvioNextGenVideoContainer");
-const PIP_CLASS: PCWSTR = w!("NuvioNextGenPictureInPicture");
+const CONTAINER_CLASS: PCWSTR = w!("LumoraVideoContainer");
+const PIP_CLASS: PCWSTR = w!("LumoraPictureInPicture");
 
 /// Default PiP placement, from `DesktopPlayerPictureInPicture.computeDefaultBounds`.
 pub const PIP_DEFAULT_WIDTH: i32 = 480;

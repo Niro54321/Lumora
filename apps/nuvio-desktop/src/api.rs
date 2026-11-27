@@ -147,6 +147,13 @@ pub async fn title_streams(state: State<'_, AppState>, content_type: String, id:
     Ok(streams::search_in(&state.addons.client, &state.streams, &loaded.manifests, &content_type, &id).await)
 }
 
+/// Lumora: sources for the next episode inside the player — each add-on gets 12 s at most.
+#[tauri::command]
+pub async fn title_streams_quick(state: State<'_, AppState>, content_type: String, id: String) -> Result<Vec<StreamGroup>, String> {
+    let loaded = state.addons.loaded().await?;
+    Ok(streams::search_in_with(&state.addons.client, &state.streams, &loaded.manifests, &content_type, &id, Some(std::time::Duration::from_secs(12))).await)
+}
+
 /// Resolves one channel, on click only: just the addon that listed it is asked (no other addon,
 /// no prefetch). The UI then plays the chosen stream key with `stream_play`.
 #[tauri::command]
@@ -427,9 +434,15 @@ mod tests {
             p2p: Default::default(),
             p2p_prepared: Mutex::new(None),
             p2p_session: Default::default(),
+            p2p_starts: Default::default(),
+            p2p_switch: Default::default(),
             youtube: nuvio_core::youtube::Extractor::new().unwrap(),
             updates: Default::default(),
             epg: Default::default(),
+            thumbs: Mutex::new(None),
+            subtitles: Default::default(),
+            current_hints: Mutex::new(Default::default()),
+            ai: Default::default(),
         };
         let app = mock_builder()
             .manage(state)

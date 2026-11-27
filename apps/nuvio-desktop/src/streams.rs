@@ -54,6 +54,11 @@ pub struct StreamEntry {
     /// Header names only (values may be secrets).
     pub header_names: Vec<String>,
     pub not_web_ready: bool,
+    /// Title line of the stream (`title`, older addons put the release name there).
+    pub title: Option<String>,
+    /// File name and size from `behaviorHints`: used to rank quality and estimate the bitrate.
+    pub filename: Option<String>,
+    pub video_size: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -142,6 +147,19 @@ pub async fn search_in(
     content_type: &str,
     id: &str,
 ) -> Vec<StreamGroup> {
+    search_in_with(client, cache, manifests, content_type, id, None).await
+}
+
+/// `search_in` where each add-on gets at most `limit` (Lumora: switching episodes in the player
+/// must not wait for the slowest add-on).
+pub async fn search_in_with(
+    client: &AddonClient,
+    cache: &StreamCache,
+    manifests: &[AddonManifest],
+    content_type: &str,
+    id: &str,
+    limit: Option<std::time::Duration>,
+) -> Vec<StreamGroup> {
     let targets: Vec<&AddonManifest> = manifests.iter().filter(|m| m.supports_resource("stream", content_type, id)).collect();
     let requests = targets.iter().map(|manifest| {
         let client = client.clone();
@@ -152,9 +170,12 @@ pub async fn search_in(
             manifest.logo_url.clone(),
         );
         async move {
-            let result = client
-                .get_text(&url, false)
-                .await
+            let fetch = client.get_text(&url, false);
+            let answer = match limit {
+                Some(limit) => tokio::time::timeout(limit, fetch).await.unwrap_or_else(|_| Err(std::sync::Arc::new(nuvio_core::error::CoreError::InvalidPayload("timeout".into())))),
+                None => fetch.await,
+            };
+            let result = answer
                 .map_err(|e| e.to_string())
                 .and_then(|payload| parse_streams(&payload, &name, &addon_id, logo.as_deref()).map_err(|e| e.to_string()));
             (name, result)
@@ -187,6 +208,9 @@ pub async fn search_in(
                             kind: kind_of(&stream),
                             header_names: stream.playback_request_headers().into_iter().map(|(k, _)| k).collect(),
                             not_web_ready: stream.behavior_hints.not_web_ready,
+                            title: stream.title.clone(),
+                            filename: stream.behavior_hints.filename.clone(),
+                            video_size: stream.behavior_hints.video_size,
                         };
                         cached.insert(key, stream);
                         entry

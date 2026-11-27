@@ -8,6 +8,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { PlayerSnapshot, ResizeMode, Track } from "../types";
+import { t, t as tr } from "../i18n";
+import { SeekPreview } from "./SeekPreview";
+import { AudioTracksIcon, CameraIcon, EpisodesIcon, InfoIcon, NextIcon, SlidersIcon, SubtitlesIcon } from "../components/Icons";
+import type { PanelName } from "./Panels";
+import type { Segment } from "../segments";
 
 export function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds || 0));
@@ -18,7 +23,7 @@ export function formatTime(seconds: number): string {
 }
 
 function trackLabel(t: Track): string {
-  return (t.external ? "📄 " : "") + ([t.title, t.lang, t.codec].filter(Boolean).join(" · ") || `#${t.id}`);
+  return ([t.title, t.lang, t.codec].filter(Boolean).join(" · ") || `#${t.id}`) + (t.external ? ` · ${tr("externa")}` : "");
 }
 
 const svg = (children: ReactNode) => (
@@ -49,9 +54,22 @@ interface Props {
   /** Shown as an ✕ only when given (embedded preview); the full player closes with ← / Esc. */
   onClose?(): void;
   onPictureInPicture?(): void;
+  /** Lumora extras (full player only). */
+  onScreenshot?(): void;
+  onInfo?(): void;
+  /** Lumora full player: the Crunchyroll/Netflix-style bar with side panels. */
+  chrome?: {
+    onPanel(name: PanelName): void;
+    hasEpisodes: boolean;
+    nextTitle: string | null;
+    onNext(): void;
+    /** Opening / ending / recap marks on the timeline. */
+    segments?: Segment[];
+  };
 }
 
-export function PlayerControls({ snapshot: s, live, fullscreen, onToggleFullscreen, onClose, onPictureInPicture }: Props) {
+export function PlayerControls({ snapshot: s, live, fullscreen, onToggleFullscreen, onClose, onPictureInPicture, onScreenshot, onInfo, chrome }: Props) {
+  const [hover, setHover] = useState<number | null>(null);
   const [seekDraft, setSeekDraft] = useState<number | null>(null);
   const [mode, setMode] = useState<ResizeMode>("fit");
   const duration = s?.duration ?? 0;
@@ -65,20 +83,20 @@ export function PlayerControls({ snapshot: s, live, fullscreen, onToggleFullscre
   useEffect(() => setSeekDraft(null), [s?.session]);
 
   const status = !s
-    ? "Abrindo…"
+    ? t("Abrindo…")
     : s.error
-      ? `Erro: ${s.error}`
+      ? t("Erro: {error}", { error: s.error })
       : s.buffering || !s.loaded
-        ? "Carregando…"
+        ? t("Carregando…")
         : s.ended
-          ? "Fim"
+          ? t("Fim")
           : null;
 
   const pct = (v: number) => `${(v * 100).toFixed(3)}%`;
 
   const volumeControl = (
     <label className="volume">
-      <button className="pc-icon" aria-label={s?.mute ? "Ativar som" : "Silenciar"} onClick={() => void api.playerCommand({ type: "setMute", mute: !s?.mute })}>
+      <button className="pc-icon" aria-label={s?.mute ? t("Ativar som") : t("Silenciar")} onClick={() => void api.playerCommand({ type: "setMute", mute: !s?.mute })}>
         {s?.mute ? Icons.muted : Icons.volume}
       </button>
       <input
@@ -87,7 +105,7 @@ export function PlayerControls({ snapshot: s, live, fullscreen, onToggleFullscre
         min={0}
         max={200}
         value={volume}
-        aria-label="Volume"
+        aria-label={t("Volume")}
         style={{ ["--fill" as string]: `${(volume / 200) * 100}%` }}
         onChange={(e) => void api.playerCommand({ type: "setVolume", volume: Number(e.target.value) })}
       />
@@ -95,11 +113,23 @@ export function PlayerControls({ snapshot: s, live, fullscreen, onToggleFullscre
   );
 
   return (
-    <div className="controls" onDoubleClick={onToggleFullscreen}>
+    <div className="controls">
       {status && <div className="player-status">{status}</div>}
       {!live && duration > 0 && (
-        <div className="timeline" onDoubleClick={(e) => e.stopPropagation()}>
+        <div
+          className="timeline"
+          onDoubleClick={(e) => e.stopPropagation()}
+          onPointerMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setHover(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
+          }}
+          onPointerLeave={() => setHover(null)}
+        >
+          {onInfo && <SeekPreview fraction={hover} duration={duration} session={s?.session ?? 0} />}
           <div className="timeline-track" />
+          {chrome?.segments?.map((g) => (
+            <div key={`${g.kind}${g.start}`} className={`timeline-seg seg-${g.kind}`} style={{ left: pct(g.start / duration), width: pct(Math.max(0, g.end - g.start) / duration) }} />
+          ))}
           <div className="timeline-buffered" style={{ width: pct(buffered) }} />
           <div className="timeline-played" style={{ width: pct(position) }} />
           <div className="timeline-dot" style={{ left: pct(position) }} />
@@ -109,7 +139,7 @@ export function PlayerControls({ snapshot: s, live, fullscreen, onToggleFullscre
             min={0}
             max={1000}
             value={Math.round(position * 1000)}
-            aria-label="Posição"
+            aria-label={t("Posição")}
             onChange={(e) => setSeekDraft(Number(e.target.value) / 1000)}
             onPointerUp={() => {
               if (seekDraft !== null) void api.playerCommand({ type: "seek", seconds: seekDraft * duration, relative: false });
@@ -122,16 +152,71 @@ export function PlayerControls({ snapshot: s, live, fullscreen, onToggleFullscre
           />
         </div>
       )}
+      {chrome ? (
+        <div className="cr-bar" onDoubleClick={(e) => e.stopPropagation()}>
+          <div className="cr-left">
+            {!live && (
+              <button className="cr-btn" aria-label={t("Voltar 10 s")} title={t("Voltar 10 s")} onClick={() => void api.playerCommand({ type: "seek", seconds: -10, relative: true })}>
+                {Icons.back}<span className="cr-num">10</span>
+              </button>
+            )}
+            <button className="cr-btn cr-play" aria-label={s?.paused ? t("Reproduzir") : t("Pausar")} onClick={() => void api.playerCommand({ type: "togglePause" })}>
+              {s?.paused ? Icons.play : Icons.pause}
+            </button>
+            {!live && (
+              <button className="cr-btn" aria-label={t("Avançar 10 s")} title={t("Avançar 10 s")} onClick={() => void api.playerCommand({ type: "seek", seconds: 10, relative: true })}>
+                {Icons.forward}<span className="cr-num">10</span>
+              </button>
+            )}
+            <div className="cr-volume">
+              <button className="cr-btn" aria-label={s?.mute ? t("Ativar som") : t("Silenciar")} onClick={() => void api.playerCommand({ type: "setMute", mute: !s?.mute })}>
+                {s?.mute || volume === 0 ? Icons.muted : Icons.volume}
+              </button>
+              <input
+                className="cr-volume-range"
+                type="range"
+                min={0}
+                max={200}
+                value={volume}
+                aria-label={t("Volume")}
+                style={{ ["--fill" as string]: `${(volume / 200) * 100}%` }}
+                onChange={(e) => void api.playerCommand({ type: "setVolume", volume: Number(e.target.value) })}
+              />
+            </div>
+            {live ? <span className="live-dot">{t("AO VIVO")}</span> : (
+              <span className="time"><b>{formatTime(timePos)}</b> <span className="time-sep">/</span> {formatTime(duration)}</span>
+            )}
+          </div>
+          <div className="cr-right">
+            {chrome.nextTitle && (
+              <button className="cr-btn" aria-label={t("Próximo episódio")} title={`${t("Próximo episódio")}: ${chrome.nextTitle}`} onClick={chrome.onNext}><NextIcon size={22} /></button>
+            )}
+            {chrome.hasEpisodes && (
+              <button className="cr-btn" aria-label={t("Episódios")} title={t("Episódios")} onClick={() => chrome.onPanel("episodes")}><EpisodesIcon size={22} /></button>
+            )}
+            <button className={`cr-btn ${subs.some((x) => x.selected) ? "lit" : ""}`} aria-label={t("Legendas")} title={t("Legendas")} onClick={() => chrome.onPanel("subs")}><SubtitlesIcon size={22} /></button>
+            {audio.length > 1 && (
+              <button className="cr-btn" aria-label={t("Faixas de áudio")} title={t("Faixas de áudio")} onClick={() => chrome.onPanel("audio")}><AudioTracksIcon size={22} /></button>
+            )}
+            {!live && <button className="cr-btn cr-speed" aria-label={t("Velocidade")} title={t("Velocidade")} onClick={() => chrome.onPanel("settings")}>{`${s?.speed ?? 1}x`}</button>}
+            <button className="cr-btn" aria-label={t("Configurações")} title={t("Configurações")} onClick={() => chrome.onPanel("settings")}><SlidersIcon size={22} /></button>
+            {onPictureInPicture && <button className="cr-btn" aria-label="Picture-in-picture" title="Picture-in-picture" onClick={onPictureInPicture}>{Icons.pip}</button>}
+            <button className="cr-btn" aria-label={fullscreen ? t("Sair da tela cheia") : t("Tela cheia")} title={fullscreen ? t("Sair da tela cheia") : t("Tela cheia")} onClick={onToggleFullscreen}>
+              {fullscreen ? Icons.exitFullscreen : Icons.fullscreen}
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="row" onDoubleClick={(e) => e.stopPropagation()}>
-        <button className="pc-btn pc-play" aria-label={s?.paused ? "Reproduzir" : "Pausar"} onClick={() => void api.playerCommand({ type: "togglePause" })}>
+        <button className="pc-btn pc-play" aria-label={s?.paused ? t("Reproduzir") : t("Pausar")} onClick={() => void api.playerCommand({ type: "togglePause" })}>
           {s?.paused ? Icons.play : Icons.pause}
         </button>
         {!live && (
           <>
-            <button className="pc-btn pc-skip" aria-label="Voltar 10 s" onClick={() => void api.playerCommand({ type: "seek", seconds: -10, relative: true })}>
+            <button className="pc-btn pc-skip" aria-label={t("Voltar 10 s")} onClick={() => void api.playerCommand({ type: "seek", seconds: -10, relative: true })}>
               {Icons.back}<span>10</span>
             </button>
-            <button className="pc-btn pc-skip" aria-label="Avançar 10 s" onClick={() => void api.playerCommand({ type: "seek", seconds: 10, relative: true })}>
+            <button className="pc-btn pc-skip" aria-label={t("Avançar 10 s")} onClick={() => void api.playerCommand({ type: "seek", seconds: 10, relative: true })}>
               <span>10</span>{Icons.forward}
             </button>
             <span className="time">
@@ -141,45 +226,48 @@ export function PlayerControls({ snapshot: s, live, fullscreen, onToggleFullscre
         )}
         {/* Live: play/pause, volume, then the AO VIVO mark. */}
         {live && <span className="pc-live-volume">{volumeControl}</span>}
-        {live && <span className="live-dot">AO VIVO</span>}
+        {live && <span className="live-dot">{t("AO VIVO")}</span>}
         <span className="spacer" />
         <div className="pc-panel">
           {!live && volumeControl}
           {audio.length > 1 && (
-            <select className="pc-select" aria-label="Faixa de áudio" value={s?.aid ?? "no"} onChange={(e) => void api.playerCommand({ type: "setAudioTrack", id: e.target.value })}>
+            <select className="pc-select" aria-label={t("Faixa de áudio")} value={s?.aid ?? "no"} onChange={(e) => void api.playerCommand({ type: "setAudioTrack", id: e.target.value })}>
               {audio.map((t) => <option key={t.id} value={String(t.id)}>{trackLabel(t)}</option>)}
             </select>
           )}
           {subs.length > 0 && (
-            <select className="pc-select" aria-label="Legenda" value={s?.sid && s.sid !== "no" ? s.sid : "no"} onChange={(e) => void api.playerCommand({ type: "setSubtitleTrack", id: e.target.value })}>
-              <option value="no">Sem legenda</option>
+            <select className="pc-select" aria-label={t("Legenda")} value={s?.sid && s.sid !== "no" ? s.sid : "no"} onChange={(e) => void api.playerCommand({ type: "setSubtitleTrack", id: e.target.value })}>
+              <option value="no">{t("Sem legenda")}</option>
               {subs.map((t) => <option key={t.id} value={String(t.id)}>{trackLabel(t)}</option>)}
             </select>
           )}
           {!live && (
-            <select className="pc-select pc-plain" aria-label="Velocidade" value={String(s?.speed ?? 1)} onChange={(e) => void api.playerCommand({ type: "setSpeed", speed: Number(e.target.value) })}>
-              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => <option key={v} value={String(v)}>{v}x</option>)}
+            <select className="pc-select pc-plain" aria-label={t("Velocidade")} value={String(s?.speed ?? 1)} onChange={(e) => void api.playerCommand({ type: "setSpeed", speed: Number(e.target.value) })}>
+              {[0.5, 0.75, 1, 1.1, 1.25, 1.5, 1.75, 2].map((v) => <option key={v} value={String(v)}>{v}x</option>)}
             </select>
           )}
           {!live && (
-            <select className="pc-select pc-pill" aria-label="Modo de imagem" value={mode} onChange={(e) => {
+            <select className="pc-select pc-pill" aria-label={t("Modo de imagem")} value={mode} onChange={(e) => {
               const next = e.target.value as ResizeMode;
               setMode(next);
               void api.playerCommand({ type: "setResizeMode", mode: next });
             }}>
-              <option value="fit">Ajustar</option>
-              <option value="fill">Preencher</option>
-              <option value="zoom">Zoom</option>
-              <option value="stretch">Esticar</option>
+              <option value="fit">{t("Ajustar")}</option>
+              <option value="fill">{t("Preencher")}</option>
+              <option value="zoom">{t("Zoom")}</option>
+              <option value="stretch">{t("Esticar")}</option>
             </select>
           )}
+          {onScreenshot && <button className="pc-icon" aria-label={t("Capturar imagem")} title={t("Capturar imagem (S)")} onClick={onScreenshot}><CameraIcon size={22} /></button>}
+          {onInfo && <button className="pc-icon" aria-label={t("Informações do vídeo")} title={t("Informações do vídeo (I)")} onClick={onInfo}><InfoIcon size={22} /></button>}
           {onPictureInPicture && <button className="pc-icon" aria-label="Picture-in-picture" onClick={onPictureInPicture}>{Icons.pip}</button>}
-          {onClose && <button className="pc-icon" aria-label="Fechar" onClick={onClose}>{Icons.close}</button>}
-          <button className="pc-icon" aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"} onClick={onToggleFullscreen}>
+          {onClose && <button className="pc-icon" aria-label={t("Fechar")} onClick={onClose}>{Icons.close}</button>}
+          <button className="pc-icon" aria-label={fullscreen ? t("Sair da tela cheia") : t("Tela cheia")} onClick={onToggleFullscreen}>
             {fullscreen ? Icons.exitFullscreen : Icons.fullscreen}
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 }

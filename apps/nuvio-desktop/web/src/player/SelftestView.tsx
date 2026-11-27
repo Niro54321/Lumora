@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { listen } from "../tauri";
 import type { PlayerSnapshot } from "../types";
 import { PlayerControls } from "./PlayerControls";
+import { t } from "../i18n";
 
 type Rect = [number, number, number, number] | null;
 
@@ -34,12 +35,12 @@ export function SelftestView() {
     <div className="selftest-page">
       {rect && (
         <aside className="selftest-side">
-          <div className="brand">Nuvio Astra</div>
-          <p className="muted">Autoteste do player (libmpv + WebView2)</p>
+          <div className="brand">Lumora</div>
+          <p className="muted">{t("Autoteste do player (libmpv + WebView2)")}</p>
         </aside>
       )}
       <div className="hole selftest-hole" style={style}>
-        {badge && <div className="badge">Overlay WebView2 · {badge}</div>}
+        {badge && <div className="badge">{t("Overlay WebView2 ·")} {badge}</div>}
         <PlayerControls snapshot={snapshot} fullscreen={!rect} onToggleFullscreen={() => {}} onClose={() => {}} />
       </div>
     </div>

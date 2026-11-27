@@ -484,9 +484,15 @@ mod ipc_tests {
             p2p: Default::default(),
             p2p_prepared: Mutex::new(None),
             p2p_session: Default::default(),
+            p2p_starts: Default::default(),
+            p2p_switch: Default::default(),
             youtube: nuvio_core::youtube::Extractor::new().unwrap(),
             updates: Default::default(),
             epg: Default::default(),
+            thumbs: std::sync::Mutex::new(None),
+            subtitles: Default::default(),
+            current_hints: std::sync::Mutex::new(Default::default()),
+            ai: Default::default(),
         };
         let app = mock_builder()
             .manage(state)

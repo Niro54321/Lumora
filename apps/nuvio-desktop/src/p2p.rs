@@ -33,7 +33,7 @@ pub fn engine_config(state: &AppState, settings: &P2pSettings) -> EngineConfig {
     };
     EngineConfig {
         data_dir: state.app_store.dir().join("p2p"),
-        cache_dir: local.join("NuvioNextGen").join("p2p-cache"),
+        cache_dir: local.join("Lumora").join("p2p-cache"),
         disk_cache_bytes: settings.cache_bytes(),
         upload: settings.enable_upload,
         profile: settings.profile_value(),
@@ -91,10 +91,15 @@ pub async fn torrent_prepare(app: AppHandle, state: State<'_, AppState>, key: St
     state.p2p_session.store(0, Ordering::SeqCst);
     *state.p2p_prepared.lock().expect("p2p prepared") = None;
     let service = state.p2p.clone();
+    state.p2p_starts.fetch_add(1, Ordering::SeqCst);
     start_status_events(app.clone());
-    let prepared = tauri::async_runtime::spawn_blocking(move || service.start(&dll, &config, &request))
-        .await
-        .map_err(|e| e.to_string())??;
+    let switch = state.p2p_switch.clone();
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
+        let _switch = switch.lock().expect("p2p switch");
+        service.start(&dll, &config, &request)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     *state.p2p_prepared.lock().expect("p2p prepared") = Some((key, prepared.clone()));
     Ok(prepared)
 }
@@ -162,7 +167,16 @@ pub fn on_player_closed(state: &AppState, session: u64) {
     if session != 0 && state.p2p_session.compare_exchange(session, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         *state.p2p_prepared.lock().expect("p2p prepared") = None;
         let service = state.p2p.clone();
-        std::thread::spawn(move || service.stop());
+        let counter = state.p2p_starts.clone();
+        let starts = counter.load(Ordering::SeqCst);
+        let switch = state.p2p_switch.clone();
+        std::thread::spawn(move || {
+            // Waits for a start in progress; a newer start already replaced this session.
+            let _switch = switch.lock().expect("p2p switch");
+            if counter.load(Ordering::SeqCst) == starts {
+                service.stop();
+            }
+        });
     }
 }
 

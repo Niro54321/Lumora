@@ -14,6 +14,9 @@
 
 fn main() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Lumora: a new logo must reach the .exe icon and the window icon.
+    println!("cargo:rerun-if-changed=icons");
+    println!("cargo:rerun-if-changed=tauri.conf.json");
     let candidates = [manifest.join("../../local.properties"), manifest.join("../../../local.properties")];
     for props in &candidates {
         println!("cargo:rerun-if-changed={}", props.display());

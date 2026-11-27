@@ -198,6 +198,20 @@ pub struct PlayerSnapshot {
     pub picture_in_picture: bool,
     /// Error text without URLs (mpv error names only).
     pub error: Option<String>,
+    /// Lumora: measured video bitrate (bits/s), transfer and primaries of the picture, audio.
+    pub video_bitrate: f64,
+    pub gamma: Option<String>,
+    pub primaries: Option<String>,
+    pub audio_codec: Option<String>,
+    pub audio_channels: i64,
+    /// Chapters of the file (title, start in seconds), for skip intro / ending.
+    pub chapters: Vec<Chapter>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Chapter {
+    pub title: String,
+    pub time: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -219,6 +233,13 @@ pub enum PlayerCommand {
     SetSubtitleTrack { id: String },
     /// `sub-add <url> select`, as `addSubtitleUrl`.
     AddSubtitle { url: String },
+    /// Lumora: `sub-add <url> select <title> <lang>` (add-on and AI subtitles, named in the track list).
+    AddSubtitleTrack { url: String, title: String, lang: String },
+    /// Lumora: re-reads an external subtitle file that grew (AI subtitles written as they arrive).
+    ReloadSubtitle { id: i64 },
+    /// Lumora: hides the picture behind a heavy blur (GPU shader on the video only, so subtitles
+    /// drawn on top stay sharp and the sound keeps playing).
+    SetCensor { on: bool },
     /// Removes external subtitle tracks, then selects `select_id` or disables subtitles.
     RemoveExternalSubtitles { select_id: Option<i64> },
     SetSubtitleVisible { visible: bool },
@@ -257,6 +278,12 @@ const OBSERVED: &[(u64, &str, std::ffi::c_int)] = &[
     (23, "avsync", FORMAT_DOUBLE),
     (24, "video-out-params/dw", FORMAT_INT64),
     (25, "video-out-params/dh", FORMAT_INT64),
+    (26, "video-bitrate", FORMAT_DOUBLE),
+    (27, "video-params/gamma", FORMAT_STRING),
+    (28, "video-params/primaries", FORMAT_STRING),
+    (29, "audio-codec-name", FORMAT_STRING),
+    (30, "audio-params/channel-count", FORMAT_INT64),
+    (31, "chapter-list", FORMAT_NONE),
 ];
 
 /// Minimum interval between two snapshots sent to the UI (position updates are frequent).
@@ -377,10 +404,20 @@ pub(crate) fn startup_options(video: &VideoConfig, unified_memory_gpu: bool, sha
     if fast_profile {
         set("profile", "fast");
     } else {
+        // Lumora: mpv's high-quality profile on dedicated GPUs (EWA Lanczos upscaling, HDR peak
+        // detection, debanding), and sharp linear-light downscaling so a 4K master shown on a
+        // smaller screen keeps its detail.
+        set("profile", "high-quality");
         set("deband", "yes");
-        set("scale", "spline36");
-        set("cscale", "spline36");
+        set("dscale", "mitchell");
+        set("linear-downscaling", "yes");
+        set("correct-downscaling", "yes");
     }
+    // Adaptive streams (HLS): always the highest-bitrate variant, never a lower rendition.
+    set("hls-bitrate", "max");
+    // Lumora: a Windows media session (SMTC), so the headset / keyboard play-pause keys and the
+    // Windows media flyout control this player instead of a video in the browser.
+    set("media-controls", "yes");
     set("demuxer-max-bytes", "150MiB");
     set("demuxer-max-back-bytes", "50MiB");
     set("demuxer-seekable-cache", "yes");
@@ -424,7 +461,7 @@ pub fn unified_memory_gpu() -> bool {
 /// mpv shader cache for the next-gen app (kept apart from the original app's cache folder).
 pub fn shader_cache_dir() -> Option<String> {
     let base = std::env::var_os("LOCALAPPDATA")?;
-    let dir = std::path::PathBuf::from(base).join("NuvioNextGen").join("Cache").join("mpv-shaders");
+    let dir = std::path::PathBuf::from(base).join("Lumora").join("Cache").join("mpv-shaders");
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.to_string_lossy().into_owned())
 }
@@ -500,6 +537,12 @@ impl Player {
         }
     }
 
+    /// Saves the frame on screen (video resolution, with subtitles) as PNG.
+    pub fn screenshot_to_file(&self, path: &str) -> Result<(), PlayerError> {
+        self.mpv().set_property("screenshot-format", "png")?;
+        self.mpv().command(&["screenshot-to-file", path, "subtitles"])
+    }
+
     pub fn snapshot(&self) -> PlayerSnapshot {
         self.snapshot.lock().expect("snapshot lock").clone()
     }
@@ -523,6 +566,13 @@ impl Player {
                 mpv.set_property("aid", "auto")
             }
             PlayerCommand::SetSubtitleTrack { id } => mpv.set_property("sid", id),
+            PlayerCommand::AddSubtitleTrack { url, title, lang } => mpv.command(&["sub-add", url, "select", title, lang]),
+            PlayerCommand::ReloadSubtitle { id } => mpv.command(&["sub-reload", &id.to_string()]),
+            PlayerCommand::SetCensor { on } => {
+                let path = censor_shader()?;
+                let _ = mpv.command(&["change-list", "glsl-shaders", "remove", &path]);
+                if *on { mpv.command(&["change-list", "glsl-shaders", "append", &path]) } else { Ok(()) }
+            }
             PlayerCommand::AddSubtitle { url } => {
                 if url.is_empty() { Ok(()) } else { mpv.command(&["sub-add", url, "select"]) }
             }
@@ -758,6 +808,43 @@ impl Drop for Player {
     }
 }
 
+/// Blur shader file (written once): the picture becomes large soft blocks, darkened.
+fn censor_shader() -> Result<String, PlayerError> {
+    const SHADER: &str = "//!HOOK MAIN
+//!BIND HOOKED
+//!DESC lumora censor
+vec4 hook() {
+    vec2 cells = vec2(32.0, 18.0);
+    vec2 d = 1.0 / cells;
+    vec2 p = (floor(HOOKED_pos * cells) + 0.5) * d;
+    vec4 c = vec4(0.0);
+    for (int y = -2; y <= 2; y++)
+        for (int x = -2; x <= 2; x++)
+            c += HOOKED_tex(p + vec2(float(x), float(y)) * d * 0.45);
+    c /= 25.0;
+    return vec4(c.rgb * 0.55, 1.0);
+}
+";
+    let base = std::env::var_os("LOCALAPPDATA").ok_or_else(|| PlayerError::Mpv("no LOCALAPPDATA".into()))?;
+    let dir = std::path::PathBuf::from(base).join("Lumora");
+    std::fs::create_dir_all(&dir).map_err(|e| PlayerError::Mpv(e.to_string()))?;
+    let path = dir.join("censor.glsl");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(SHADER) {
+        std::fs::write(&path, SHADER).map_err(|e| PlayerError::Mpv(e.to_string()))?;
+    }
+    Ok(path.to_string_lossy().replace('\\', "/"))
+}
+
+fn read_chapters(mpv: &Mpv) -> Vec<Chapter> {
+    let count = mpv.get_i64("chapter-list/count").unwrap_or(0);
+    (0..count)
+        .map(|i| Chapter {
+            title: mpv.get_string(&format!("chapter-list/{i}/title")).unwrap_or_default(),
+            time: mpv.get_f64(&format!("chapter-list/{i}/time")).unwrap_or(0.0),
+        })
+        .collect()
+}
+
 fn read_tracks(mpv: &Mpv) -> Vec<Track> {
     let count = mpv.get_i64("track-list/count").unwrap_or(0);
     (0..count)
@@ -878,11 +965,17 @@ fn event_loop(mpv: Arc<Mpv>, container: isize, stop: Arc<AtomicBool>, snapshot: 
                         "video-out-params/dw" => s.display_width = i64v().unwrap_or(0),
                         "video-out-params/dh" => s.display_height = i64v().unwrap_or(0),
                         "estimated-vf-fps" => s.fps = f64v().unwrap_or(0.0),
+                        "video-bitrate" => s.video_bitrate = f64v().unwrap_or(0.0),
+                        "video-params/gamma" => s.gamma = string(),
+                        "video-params/primaries" => s.primaries = string(),
+                        "audio-codec-name" => s.audio_codec = string(),
+                        "audio-params/channel-count" => s.audio_channels = i64v().unwrap_or(0),
                         "frame-drop-count" => s.dropped_frames = i64v().unwrap_or(0),
                         "decoder-frame-drop-count" => s.decoder_dropped_frames = i64v().unwrap_or(0),
                         "aid" => { s.aid = string(); urgent = true; }
                         "sid" => { s.sid = string(); urgent = true; }
                         "track-list" => { s.tracks = read_tracks(&mpv); urgent = true; }
+                        "chapter-list" => { s.chapters = read_chapters(&mpv); urgent = true; }
                         "eof-reached" => { if flag() == Some(true) { s.ended = true; urgent = true; } }
                         _ => {}
                     }

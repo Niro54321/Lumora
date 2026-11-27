@@ -1,0 +1,6 @@
+target/
+node_modules/
+apps/nuvio-desktop/web/dist/
+apps/nuvio-desktop/gen/
+*.log
+.env

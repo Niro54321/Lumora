@@ -23,6 +23,8 @@ pub const FORMAT_INT64: c_int = 4;
 pub const FORMAT_DOUBLE: c_int = 5;
 pub const FORMAT_NODE: c_int = 6;
 pub const FORMAT_NODE_ARRAY: c_int = 7;
+pub const FORMAT_NODE_MAP: c_int = 8;
+pub const FORMAT_BYTE_ARRAY: c_int = 9;
 
 pub const EVENT_NONE: c_int = 0;
 pub const EVENT_SHUTDOWN: c_int = 1;
@@ -52,6 +54,15 @@ pub union MpvNodeValue {
     pub list: *mut MpvNodeList,
     pub int64: i64,
     pub double: f64,
+    pub flag: c_int,
+    pub ba: *mut MpvByteArray,
+}
+
+/// `mpv_byte_array`.
+#[repr(C)]
+pub struct MpvByteArray {
+    pub data: *mut c_void,
+    pub size: usize,
 }
 
 /// `mpv_node_list`.
@@ -103,6 +114,8 @@ type FnSetProperty = unsafe extern "C" fn(*mut MpvHandle, *const c_char, c_int, 
 type FnGetProperty = unsafe extern "C" fn(*mut MpvHandle, *const c_char, c_int, *mut c_void) -> c_int;
 type FnGetPropertyString = unsafe extern "C" fn(*mut MpvHandle, *const c_char) -> *mut c_char;
 type FnCommand = unsafe extern "C" fn(*mut MpvHandle, *mut *const c_char) -> c_int;
+type FnCommandRet = unsafe extern "C" fn(*mut MpvHandle, *mut *const c_char, *mut MpvNode) -> c_int;
+type FnFreeNodeContents = unsafe extern "C" fn(*mut MpvNode);
 type FnObserveProperty = unsafe extern "C" fn(*mut MpvHandle, u64, *const c_char, c_int) -> c_int;
 type FnWaitEvent = unsafe extern "C" fn(*mut MpvHandle, c_double) -> *mut MpvEvent;
 type FnWakeup = unsafe extern "C" fn(*mut MpvHandle);
@@ -125,6 +138,8 @@ pub struct MpvApi {
     get_property: FnGetProperty,
     get_property_string: FnGetPropertyString,
     command: FnCommand,
+    command_ret: FnCommandRet,
+    free_node_contents: FnFreeNodeContents,
     observe_property: FnObserveProperty,
     wait_event: FnWaitEvent,
     wakeup: FnWakeup,
@@ -158,6 +173,8 @@ impl MpvApi {
             get_property: sym!(library, "mpv_get_property"),
             get_property_string: sym!(library, "mpv_get_property_string"),
             command: sym!(library, "mpv_command"),
+            command_ret: sym!(library, "mpv_command_ret"),
+            free_node_contents: sym!(library, "mpv_free_node_contents"),
             observe_property: sym!(library, "mpv_observe_property"),
             wait_event: sym!(library, "mpv_wait_event"),
             wakeup: sym!(library, "mpv_wakeup"),
@@ -305,6 +322,22 @@ impl Mpv {
         ptrs.push(std::ptr::null());
         // SAFETY: NULL-terminated array of NUL-terminated strings, alive for the call.
         self.check(args.first().copied().unwrap_or("command"), unsafe { (self.api.command)(self.handle, ptrs.as_mut_ptr()) })
+    }
+
+    /// Runs a command that returns a value (`mpv_command_ret`) and hands the result node to `read`
+    /// before mpv frees it.
+    pub fn command_ret<T>(&self, args: &[&str], read: impl FnOnce(&MpvNode) -> T) -> Result<T, PlayerError> {
+        let owned = args.iter().map(|a| cstr(a)).collect::<Result<Vec<_>, _>>()?;
+        let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
+        ptrs.push(std::ptr::null());
+        let mut node = MpvNode { u: MpvNodeValue { int64: 0 }, format: FORMAT_NONE };
+        // SAFETY: NULL-terminated argument array; mpv fills `node`, freed below with its own call.
+        let code = unsafe { (self.api.command_ret)(self.handle, ptrs.as_mut_ptr(), &mut node) };
+        self.check(args.first().copied().unwrap_or("command"), code)?;
+        let value = read(&node);
+        // SAFETY: node was filled by mpv_command_ret.
+        unsafe { (self.api.free_node_contents)(&mut node) };
+        Ok(value)
     }
 
     pub fn observe(&self, id: u64, name: &str, format: c_int) -> Result<(), PlayerError> {

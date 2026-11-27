@@ -6,14 +6,19 @@ import { api, errorText } from "../api";
 import type { HomeRow, MetaPreview } from "../types";
 import { PosterCard } from "./PosterCard";
 import { useInView } from "./useInView";
+import { t } from "../i18n";
+import { ChevronIcon } from "./Icons";
 
 interface Props {
   row: HomeRow;
   onOpen(item: MetaPreview): void;
   onLoaded?(row: HomeRow, items: MetaPreview[]): void;
+  /** Weekly top: the first ten items with their rank, under its own title. */
+  ranked?: boolean;
+  title?: string;
 }
 
-export function CatalogRow({ row, onOpen, onLoaded }: Props) {
+export function CatalogRow({ row, onOpen, onLoaded, ranked, title }: Props) {
   const [ref, inView] = useInView<HTMLElement>();
   const [items, setItems] = useState<MetaPreview[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,27 +62,34 @@ export function CatalogRow({ row, onOpen, onLoaded }: Props) {
   if (items !== null && items.length === 0) return null;
 
   return (
-    <section className="row-section" ref={ref} data-content-type={row.contentType}>
+    <section className={`row-section ${ranked ? "row-ranked" : ""}`} ref={ref} data-content-type={row.contentType}>
       <header className="row-header">
-        <h2>{row.title}</h2>
+        <h2>{title ?? row.title}</h2>
         <span className="muted small">{row.addonName}</span>
         <span className="spacer" />
         {items && (
           <>
-            <button className="icon-btn" aria-label="Anterior" onClick={() => scrollBy(-1)}>‹</button>
-            <button className="icon-btn" aria-label="Próximo" onClick={() => scrollBy(1)}>›</button>
+            <button className="icon-btn" aria-label={t("Anterior")} onClick={() => scrollBy(-1)}><ChevronIcon dir="left" size={18} /></button>
+            <button className="icon-btn" aria-label={t("Próximo")} onClick={() => scrollBy(1)}><ChevronIcon dir="right" size={18} /></button>
           </>
         )}
       </header>
       {error ? (
         <div className="row-error">
-          Não foi possível carregar este catálogo ({error}).{" "}
-          <button className="link" onClick={() => { setError(null); }}>Tentar novamente</button>
+          {t("Não foi possível carregar este catálogo (")}{error}).{" "}
+          <button className="link" onClick={() => { setError(null); }}>{t("Tentar novamente")}</button>
         </div>
       ) : (
-        <div className="row-track" ref={track} onScroll={onScroll}>
+        <div className="row-track" ref={track} onScroll={ranked ? undefined : onScroll}>
           {items
-            ? items.map((item) => <PosterCard key={`${item.contentType}/${item.id}`} item={item} onOpen={onOpen} />)
+            ? ranked
+              ? items.slice(0, 10).map((item, i) => (
+                  <div key={`${item.contentType}/${item.id}`} className="rank-card">
+                    <span className="rank-number" aria-hidden>{i + 1}</span>
+                    <PosterCard item={item} onOpen={onOpen} />
+                  </div>
+                ))
+              : items.map((item) => <PosterCard key={`${item.contentType}/${item.id}`} item={item} onOpen={onOpen} />)
             : Array.from({ length: 8 }, (_, i) => <div key={i} className="card skeleton" />)}
         </div>
       )}

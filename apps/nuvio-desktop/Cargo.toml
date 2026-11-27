@@ -18,6 +18,7 @@ nuvio-player = { path = "../../crates/nuvio-player" }
 nuvio-core = { path = "../../crates/nuvio-core" }
 nuvio-store = { path = "../../crates/nuvio-store" }
 nuvio-sync = { path = "../../crates/nuvio-sync" }
+reqwest = { workspace = true }
 nuvio-p2p = { path = "../../crates/nuvio-p2p" }
 tauri-plugin-updater = "2"
 webview2-com = "0.39"

@@ -7,8 +7,9 @@ import type {
   TorrentPrepared,
   AddonPreview, AddonsView, Bootstrap, CatalogPage, ChannelList, CssRect, Details, HistoryEntry, HistoryPage, HomeView, LibraryItem,
   AccountStatus, AvatarItem, PinResult, SyncPreview, PlaybackItem, PlayerCommand, ProfilesView, PlayerInfo, PlayerSnapshot, ProfileSettings, SearchSection, SettingsView, StreamGroup,
-  TitleProgress,
+  TitleProgress, AddonSubtitle, AiStatus,
 } from "./types";
+import { t } from "./i18n";
 
 // Session caches: the same catalog page or title is asked to the addons once, so scrolling back,
 // returning to Home or reopening a title never repeats the request. Failures are not cached.
@@ -68,6 +69,8 @@ export const api = {
   details: (contentType: string, id: string) =>
     cached(detailsCache, `${contentType}/${id}`, () => invoke<Details>("meta_details", { contentType, id })),
   streams: (contentType: string, id: string) => invoke<StreamGroup[]>("title_streams", { contentType, id }),
+  /** Same, but each add-on gets 12 s at most (next episode inside the player). */
+  streamsQuick: (contentType: string, id: string) => invoke<StreamGroup[]>("title_streams_quick", { contentType, id }),
   settingsGet: () => invoke<SettingsView>("settings_get"),
   /** Saves and returns what was stored (validated by Rust). Home changes drop the cached pages. */
   async settingsSet(settings: ProfileSettings): Promise<ProfileSettings> {
@@ -140,6 +143,18 @@ export const api = {
     invoke<void>("player_video_rect", { rect, scale: window.devicePixelRatio }).catch(() => {}),
   playerSnapshot: () => invoke<PlayerSnapshot>("player_snapshot"),
   playerClose: () => invoke<void>("player_close"),
+  /** Seek preview frame: [width u32, height u32, RGBA…]. */
+  playerThumbnail: (seconds: number, background = false) => invoke<ArrayBuffer>("player_thumbnail", { seconds, background }),
+  playerScreenshot: () => invoke<string>("player_screenshot"),
+  /** Subtitles of the playing title from the subtitle add-ons. */
+  titleSubtitles: (contentType: string, id: string) => invoke<AddonSubtitle[]>("title_subtitles", { contentType, id }),
+  playerAddSubtitle: (key: string) => invoke<void>("player_add_subtitle", { key }),
+  aiStatus: () => invoke<AiStatus>("ai_status"),
+  aiSetKey: (provider: string, key: string) => invoke<AiStatus>("ai_set_key", { provider, key }),
+  aiSetConfig: (options: Omit<AiStatus, "hasClaude" | "hasOpenai" | "hasGemini" | "translateWith" | "listenWith" | "run">) => invoke<AiStatus>("ai_set_config", { options }),
+  aiStart: (mode: "translate" | "listen" | "full", subtitleKey: string | null, targetLang: string, targetName: string) =>
+    invoke<AiStatus>("ai_start", { mode, subtitleKey, targetLang, targetName }),
+  aiStop: () => invoke<void>("ai_stop"),
   /** Starts the P2P engine for a torrent stream (rejects with `P2P_CONSENT_REQUIRED` while P2P is off). */
   torrentPrepare: (key: string) => invoke<TorrentPrepared>("torrent_prepare", { key }),
   torrentStop: () => invoke<void>("torrent_stop"),
@@ -168,5 +183,5 @@ async function changed<T>(reason: "profile" | "addons", call: Promise<T>): Promi
 }
 
 export function errorText(error: unknown): string {
-  return typeof error === "string" ? error : error instanceof Error ? error.message : "erro desconhecido";
+  return t(typeof error === "string" ? error : error instanceof Error ? error.message : "erro desconhecido");
 }

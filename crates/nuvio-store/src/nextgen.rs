@@ -27,7 +27,7 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
 
 pub fn default_app_dir() -> Result<PathBuf, StoreError> {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).ok_or(StoreError::DataDirNotFound)?;
-    Ok(base.join("NuvioNextGen"))
+    Ok(base.join("Lumora"))
 }
 
 pub struct AppStore {

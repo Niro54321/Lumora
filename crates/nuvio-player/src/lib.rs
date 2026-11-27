@@ -8,11 +8,14 @@
 
 pub mod mpv;
 pub mod player;
+pub mod audio;
+pub mod thumbs;
 pub mod win;
 
 use std::path::PathBuf;
 use thiserror::Error;
 
+pub use thumbs::{Frame as PreviewFrame, Thumbnailer};
 pub use player::{
     DecoderPriority, LoadRequest, Player, PlayerCommand, PlayerSnapshot, ResizeMode, SnapshotSink, SubtitleStyle, Track,
     VideoConfig,

@@ -1,4 +1,7 @@
 import { StrictMode, useEffect, useState } from "react";
+import "./theme";
+import { installDevMock } from "./devMock";
+if ((import.meta as unknown as { env: { DEV: boolean } }).env.DEV && !window.__TAURI__) installDevMock();
 import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import { invoke } from "./tauri";
@@ -7,7 +10,10 @@ import { PlayerProvider } from "./player/PlayerContext";
 import { SelftestView } from "./player/SelftestView";
 import { runUiTest } from "./uitest/driver";
 import { installDesktopFeel } from "./desktopFeel";
+import "@fontsource-variable/readex-pro";
 import "./styles.css";
+import "./lumora.css";
+import "./lumora2.css";
 
 // The automated player tests get only the video overlay: no catalogs are loaded, so their
 // measurements are not mixed with addon traffic.
